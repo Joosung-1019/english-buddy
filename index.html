@@ -307,6 +307,7 @@ mark.lv{background:#ffc9df;color:#3b1d4a;border-bottom-color:var(--coral);border
 <div class="toast" id="toast" hidden></div>
 
 <script src="words.js"></script>
+<script src="words2.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -394,13 +395,11 @@ const POS={n:'명사',v:'동사',a:'형용사',ad:'부사',p:'전치사',c:'접�
 const DICTM=new Map();
 (D&&D.levels||[]).forEach((s,lv)=>s.split(';').forEach(r=>{r=r.trim();if(!r)return;const [w,p,ko,ipa]=r.split('|');if(!DICTM.has(w))DICTM.set(w,{w,pos:POS[p]||p||'',ko:ko||'',ipa:ipa?'/'+ipa+'/':'',lv})}));
 const IRR=new Map(Object.entries((D&&D.irregular)||{}));
-function lookup(t){
+function stems(t){
   let w=String(t).toLowerCase().replace(/[’‘]/g,"'").replace(/^'+|'+$/g,'');
   if(/'s$/.test(w))w=w.slice(0,-2);
-  if(!w)return null;
-  if(DICTM.has(w))return DICTM.get(w);
-  if(IRR.has(w)&&DICTM.has(IRR.get(w)))return DICTM.get(IRR.get(w));
-  const c=[];const L=w.length;
+  if(!w)return [];
+  const c=[w];if(IRR.has(w))c.push(IRR.get(w));const L=w.length;
   if(w.endsWith('ies'))c.push(w.slice(0,-3)+'y');
   if(w.endsWith('es'))c.push(w.slice(0,-2));
   if(w.endsWith('s'))c.push(w.slice(0,-1));
@@ -412,10 +411,79 @@ function lookup(t){
   if(w.endsWith('est')){c.push(w.slice(0,-3),w.slice(0,-2));if(L>5&&w[L-4]===w[L-5])c.push(w.slice(0,-4))}
   if(w.endsWith('ily'))c.push(w.slice(0,-3)+'y');
   if(w.endsWith('ly'))c.push(w.slice(0,-2));
-  for(const x of c){if(DICTM.has(x))return DICTM.get(x);if(IRR.has(x)&&DICTM.has(IRR.get(x)))return DICTM.get(IRR.get(x))}
+  if(w.endsWith('ves')){c.push(w.slice(0,-3)+'f',w.slice(0,-3)+'fe')}
+  return [...new Set(c.filter(x=>x.length>1))];
+}
+function lookup(t){
+  for(const x of stems(t)){if(DICTM.has(x))return DICTM.get(x);if(IRR.has(x)&&DICTM.has(IRR.get(x)))return DICTM.get(IRR.get(x))}
   return null;
 }
+/* ---------- 온라인 사전 (앱 사전에 없는 단어만 찾아요) ----------
+   뜻: 한국어 위키낱말사전(ko.wiktionary) → 없으면 영어 위키낱말사전의 한국어 번역
+   발음 기호: 영어 위키낱말사전 (미국식 우선). 찾은 결과는 기기에 저장해 두고 다시 쓰지 않아요. */
+const OC=(()=>{try{return JSON.parse(localStorage.getItem('cu-online')||'{}')}catch(e){return {}}})();
+const saveOC=()=>{try{localStorage.setItem('cu-online',JSON.stringify(OC))}catch(e){}};
+const tmo=(p,ms)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),ms))]);
+const wikiAPI=(lang,w)=>tmo(fetch(`https://${lang}.wiktionary.org/w/api.php?action=parse&format=json&prop=wikitext&redirects=1&origin=*&page=`+encodeURIComponent(w)).then(r=>r.json()),7000);
+const KPOS=['명사','동사','형용사','부사','전치사','감탄사','대명사','접속사'];
+async function koWiki(w){
+  const j=await wikiAPI('ko',w);if(!j.parse)return null;
+  const sec=('\n'+j.parse.wikitext['*']).split(/\n==(?!=)\s*/).find(s=>/^영어\s*==/.test(s));if(!sec)return null;
+  let pos='';const out=[];
+  for(const line of sec.split('\n')){
+    const h=line.match(/^===+\s*([^=]+?)\s*===+/);
+    if(h){if(out.length)break;const p=h[1].trim();if(KPOS.includes(p))pos=p;continue}
+    if(!/^#(?![:*])/.test(line))continue;
+    const d=line.replace(/^#+\s*/,'').replace(/\{\{[^}]*\}\}/g,'').replace(/\[\[(?:[^|\]]*\|)?([^\]]*)\]\]/g,'$1').replace(/'''?/g,'').replace(/<[^>]+>/g,'').replace(/\((거센|작은|큰|여린)말\)\s*/g,'').replace(/\s+/g,' ').trim().replace(/[.。]$/,'');
+    const base=d.match(/^([A-Za-z]+)\s*의\s*(과거|복수|현재|비교|최상|3인칭|진행)/);
+    if(base)return {base:base[1].toLowerCase()};
+    if(/[가-힣]/.test(d))out.push(d);
+    if(out.length>=2)break;
+  }
+  if(!out.length)return null;
+  let ko=out.join(', ');if(ko.length>40)ko=out[0];if(ko.length>40)ko=ko.slice(0,40)+'…';
+  return {ko,pos};
+}
+async function enWiki(w){
+  const j=await wikiAPI('en',w);if(!j.parse)return null;
+  const en=('\n'+j.parse.wikitext['*']).split(/\n==(?!=)/).find(s=>/^English==/.test(s))||'';if(!en)return null;
+  const ipaLines=en.split('\n').filter(l=>/\{\{IPA\|en\|/.test(l));
+  const il=ipaLines.find(l=>/GA|GenAm|US/.test(l))||ipaLines[0]||'';
+  const ipa=((il.match(/\{\{IPA\|en\|(\/[^/|}]+\/)/)||[])[1]||'').replace(/\./g,'').replace(/ɹ/g,'r').replace(/ɚ/g,'ər').replace(/ɝ/g,'ɜːr').normalize('NFD').replace(/[\u0300-\u036f]/g,'').normalize('NFC');
+  const tk=en.match(/\{\{t\+?\|ko\|([^|}]+)/);const ko=tk?tk[1].replace(/\([^)]*\)/g,'').trim():'';
+  const pm=en.match(/\n===+ ?(Noun|Verb|Adjective|Adverb|Interjection|Preposition)/);
+  const P={Noun:'명사',Verb:'동사',Adjective:'형용사',Adverb:'부사',Interjection:'감탄사',Preposition:'전치사'};
+  return {ko,ipa,pos:pm?P[pm[1]]:''};
+}
+async function onlineLookup(form){
+  const key=String(form).toLowerCase().replace(/’/g,"'");
+  if(Object.prototype.hasOwnProperty.call(OC,key))return OC[key];
+  let res=null,anyOk=false;const tried=new Set();const queue=stems(key).slice(0,3);
+  while(queue.length&&!res){
+    const w=queue.shift();if(tried.has(w))continue;tried.add(w);
+    const [k,e]=await Promise.allSettled([koWiki(w),enWiki(w)]);
+    if(k.status==='fulfilled'||e.status==='fulfilled')anyOk=true;
+    const kv=k.status==='fulfilled'?k.value:null,ev=e.status==='fulfilled'?e.value:null;
+    if(kv&&kv.base&&!tried.has(kv.base)){queue.unshift(kv.base);continue}
+    const ko=(kv&&kv.ko)||(ev&&ev.ko)||'';
+    if(ko)res={w,ko,pos:(kv&&kv.pos)||(ev&&ev.pos)||'',ipa:(ev&&ev.ipa)?ev.ipa:'',lv:2,online:true};
+  }
+  if(anyOk){OC[key]=res;saveOC()}
+  return res;
+}
+const naverLink=w=>`<a class="btn" href="https://en.dict.naver.com/#/search?query=${encodeURIComponent(w)}" target="_blank" rel="noopener">네이버 사전</a>`;
 const wordEntry=(e,form,example)=>({word:e.w,forms:[form],pos:e.pos,ko:e.ko,ipa:e.ipa,tip:'',example:example||''});
+/* 앱 사전에 없는 단어 중 길고 어려워 보이는 것을 온라인에서 찾아 넣어요 (이름처럼 대문자로 시작하는 단어는 빼요) */
+async function addOnlineVocab(paras,vocab){
+  if(vocab.length>=12||navigator.onLine===false)return;
+  const seen=new Set(vocab.flatMap(v=>[v.word,...v.forms]));const cand=new Map();
+  paras.forEach(p=>p.forEach(s=>(s.match(/[A-Za-z][A-Za-z'’]*/g)||[]).forEach(t=>{
+    if(/^[A-Z]/.test(t)||t.length<4||t.includes("'")||t.includes('’'))return;const k=t.toLowerCase();
+    if(seen.has(k)||cand.has(k)||lookup(k))return;cand.set(k,s)})));
+  const pick=[...cand.keys()].sort((a,b)=>b.length-a.length).slice(0,Math.min(8,12-vocab.length));
+  const found=await Promise.all(pick.map(k=>onlineLookup(k).catch(()=>null)));
+  found.forEach((o,i)=>{if(o&&!vocab.some(v=>v.word===o.w))vocab.push(wordEntry(o,pick[i],cand.get(pick[i])))});
+}
 function autoVocab(paras,keep){
   const cand=new Map();let n=0;
   paras.forEach(p=>p.forEach(s=>{(s.match(/[A-Za-z][A-Za-z'’]*/g)||[]).forEach(t=>{n++;const e=lookup(t);if(!e||e.lv===0)return;
@@ -657,28 +725,35 @@ const storyClick=p=>e=>{
 $('#text').addEventListener('click',storyClick('s'));$('#rtext').addEventListener('click',storyClick('r'));
 
 /* ---------- 모르는 단어 찾기 ---------- */
-function openLookup(tok,senEl){
-  const e=lookup(tok),ex=senEl?flat[+senEl.dataset.i].text:'';const form=tok.toLowerCase().replace(/’/g,"'");
-  $('#sheetIn').dataset.k='';
-  if(e){
-    $('#sheetIn').innerHTML=`<div class="wtop"><h3 class="ww" lang="en" style="font-size:34px">${esc(e.w)}</h3></div>
-<div class="pron"><span class="ipa" lang="en">${esc(e.ipa)}</span></div><p class="ko"><span class="pos">${esc(e.pos)}</span>${esc(e.ko)}</p>
-<div class="acts"><button class="btn sun" data-l="say">${I.spk}듣기</button><button class="btn" data-l="slow">천천히</button><button class="btn pri" data-l="add">${I.heart}단어장에 넣기</button><button class="btn" data-l="close">닫기</button></div>`;
-  }else{
-    $('#sheetIn').innerHTML=`<div class="wtop"><h3 class="ww" lang="en" style="font-size:34px">${esc(form)}</h3></div>
-<p class="ko">이 앱 사전에는 없는 단어예요. 엄마·아빠에게 물어보고 뜻을 적어서 단어장에 넣을 수 있어요.</p>
+function lookupFound(e,form){
+  $('#sheetIn').innerHTML=`<div class="wtop"><h3 class="ww" lang="en" style="font-size:34px">${esc(e.w)}</h3></div>
+<div class="pron"><span class="ipa" lang="en">${esc(e.ipa)}</span></div><p class="ko">${e.pos?`<span class="pos">${esc(e.pos)}</span>`:''}${esc(e.ko)}</p>${e.online?'<p class="mut" style="margin:0;font-size:13px">온라인 사전(위키낱말사전)에서 찾은 뜻이에요.</p>':''}
+<div class="acts"><button class="btn sun" data-l="say">${I.spk}듣기</button><button class="btn" data-l="slow">천천히</button><button class="btn pri" data-l="add">${I.heart}단어장에 넣기</button>${e.online?naverLink(form):''}<button class="btn" data-l="close">닫기</button></div>`;
+}
+function lookupMissing(form,msg){
+  $('#sheetIn').innerHTML=`<div class="wtop"><h3 class="ww" lang="en" style="font-size:34px">${esc(form)}</h3></div>
+<p class="ko">${msg}</p>
 <label style="font-weight:700">뜻<input type="text" id="myKo" placeholder="예) 반짝이는"></label>
-<div class="acts"><button class="btn sun" data-l="say">${I.spk}듣기</button><button class="btn pri" data-l="add">${I.heart}단어장에 넣기</button><button class="btn" data-l="close">닫기</button></div>`;
-  }
-  const sh=$('#sheetIn');sh.dataset.word=e?e.w:form;sh.dataset.form=form;sh.dataset.ex=ex;
+<div class="acts"><button class="btn sun" data-l="say">${I.spk}듣기</button><button class="btn pri" data-l="add">${I.heart}단어장에 넣기</button>${naverLink(form)}<button class="btn" data-l="close">닫기</button></div>`;
+}
+async function openLookup(tok,senEl){
+  const e=lookup(tok),ex=senEl?flat[+senEl.dataset.i].text:'';const form=tok.toLowerCase().replace(/’/g,"'");
+  const sh=$('#sheetIn');sh.dataset.k='';sh.dataset.word=e?e.w:form;sh.dataset.form=form;sh.dataset.ex=ex;sh.dataset.online='';
+  if(e)lookupFound(e,form);
+  else sh.innerHTML=`<div class="wtop"><h3 class="ww" lang="en" style="font-size:34px">${esc(form)}</h3></div><div class="busy"><span class="dots3"><i></i><i></i><i></i></span><span>온라인 사전에서 찾고 있어요…</span></div>`;
   $('#sheet').hidden=false;say(form);
+  if(e)return;
+  const o=await onlineLookup(form);
+  if($('#sheet').hidden||sh.dataset.form!==form)return;
+  if(o){sh.dataset.word=o.w;sh.dataset.online=JSON.stringify(o);lookupFound(o,form)}
+  else lookupMissing(form,navigator.onLine===false?'인터넷에 연결되어 있지 않아서 찾지 못했어요. 엄마·아빠에게 물어보고 뜻을 적어서 단어장에 넣을 수 있어요.':'사전에서 찾지 못한 단어예요. 이름일 수도 있어요. 엄마·아빠에게 물어보고 뜻을 적어서 단어장에 넣을 수 있어요.');
 }
 function lookupAct(a){
   const sh=$('#sheetIn'),w=sh.dataset.word,form=sh.dataset.form;
   if(a==='say')say(form);if(a==='slow')say(form,true);if(a==='close')closeSheet();
   if(a==='add'){
     if(cur.vocab.some(v=>v.word===w)){toast('이미 단어장에 있어요.');closeSheet();return}
-    const e=lookup(form);let v;
+    const e=lookup(form)||(sh.dataset.online?JSON.parse(sh.dataset.online):null);let v;
     if(e)v={...wordEntry(e,form,sh.dataset.ex),mine:true};
     else{const ko=($('#myKo')||{}).value||'';if(!ko.trim()){toast('뜻을 먼저 적어 주세요.');$('#myKo').focus();return}v={word:form,forms:[form],pos:'',ko:ko.trim(),ipa:'',tip:'',example:sh.dataset.ex,mine:true}}
     cur.vocab.push(v);saveCur();closeSheet();renderRead();toast(`"${v.word}" 단어장에 넣었어요!`);
@@ -908,7 +983,10 @@ $('#modal').addEventListener('click',async e=>{
   if(m==='new'){
     const paras=textToParas();if(!paras.length){toast('글자가 비어 있어요.');return}
     const title=$('#eTitle').value.trim()||(paras[0][0].split(/\s+/).slice(0,5).join(' ').replace(/[^\w\s'’-]/g,''))||'My Book';
-    const bk=norm({id:'b'+Date.now().toString(36),src:'ocr',title,paras,vocab:autoVocab(paras),ox:[],createdAt:Date.now()});
+    const vocab=autoVocab(paras);
+    b.disabled=true;b.textContent='단어 뜻을 찾고 있어요…';
+    try{await tmo(addOnlineVocab(paras,vocab),15000)}catch(err){}
+    const bk=norm({id:'b'+Date.now().toString(36),src:'ocr',title,paras,vocab,ox:[],createdAt:Date.now()});
     closeModal();saveBook(bk);openBook(bk);
     toast(bk.vocab.length?`단어 ${bk.vocab.length}개를 골랐어요!`:'단어장이 비어 있어요. "모르는 단어 찾기"로 넣어 보세요.');
   }
