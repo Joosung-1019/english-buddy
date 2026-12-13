@@ -1,5 +1,5 @@
 // 앱 파일을 기기에 저장해 두어서 인터넷이 약해도 열리게 해요.
-const CACHE = 'cu-buddy-v5';
+const CACHE = 'cu-buddy-v6';
 const FILES = ['./', 'index.html', 'words.js', 'words2.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
