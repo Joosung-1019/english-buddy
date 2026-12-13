@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#ffd2e5"/>
+  <g transform="translate(56 92)">
+    <g stroke="#3b1d4a" stroke-width="7" stroke-linejoin="round">
+      <path d="M62 112 L48 50 L104 92Z M178 112 L192 50 L136 92Z" fill="#ff9cbf"/>
+      <circle cx="256" cy="150" r="26" fill="#a8754f"/><circle cx="396" cy="150" r="26" fill="#a8754f"/>
+      <circle cx="120" cy="160" r="82" fill="#ffc4d8"/>
+      <circle cx="326" cy="150" r="76" fill="#a8754f"/>
+    </g>
+    <circle cx="256" cy="150" r="14" fill="#f3cfa8"/><circle cx="396" cy="150" r="14" fill="#f3cfa8"/>
+    <circle cx="92" cy="146" r="10" fill="#3b1d4a"/><circle cx="148" cy="146" r="10" fill="#3b1d4a"/><circle cx="95" cy="142" r="3.4" fill="#fff"/><circle cx="151" cy="142" r="3.4" fill="#fff"/>
+    <ellipse cx="120" cy="186" rx="32" ry="21" fill="#ff9cbf" stroke="#3b1d4a" stroke-width="6"/>
+    <ellipse cx="109" cy="186" rx="5" ry="8" fill="#3b1d4a"/><ellipse cx="131" cy="186" rx="5" ry="8" fill="#3b1d4a"/>
+    <ellipse cx="68" cy="186" rx="13" ry="8" fill="#ff7fa8" opacity=".75"/><ellipse cx="172" cy="186" rx="13" ry="8" fill="#ff7fa8" opacity=".75"/>
+    <ellipse cx="326" cy="172" rx="56" ry="46" fill="#f3cfa8"/><circle cx="304" cy="136" r="25" fill="#f3cfa8"/><circle cx="348" cy="136" r="25" fill="#f3cfa8"/>
+    <circle cx="306" cy="142" r="10" fill="#3b1d4a"/><circle cx="346" cy="142" r="10" fill="#3b1d4a"/><circle cx="309" cy="138" r="3.4" fill="#fff"/><circle cx="349" cy="138" r="3.4" fill="#fff"/>
+    <path d="M304 184 q22 20 44 0" stroke="#3b1d4a" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <g stroke="#3b1d4a" stroke-width="7" stroke-linejoin="round">
+      <path d="M100 262 Q160 236 200 266 L200 330 Q160 308 100 322Z" fill="#fff"/>
+      <path d="M300 262 Q240 236 200 266 L200 330 Q240 308 300 322Z" fill="#fff"/>
+    </g>
+    <path d="M122 280 Q160 266 188 282M122 302 Q160 288 188 304M212 282 Q240 266 278 280M212 304 Q240 288 278 302" stroke="#b79cff" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <path d="M12 21s-7-4.4-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6c-2.5 4.6-9.5 9-9.5 9z" fill="#ff4d8d" transform="translate(176 -6) scale(2.2)"/>
+  </g>
+</svg>
