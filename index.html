@@ -536,8 +536,16 @@ function cleanOCR(data){
   const flush=()=>{if(cp.length){paras.push(cp.join(' '));cp=[]}};
   const P=data&&data.paragraphs;
   if(P&&P.length){
+    /* 1) 단어마다 확신 점수가 낮은 조각(그림)은 빼요 */
+    const lineText=l=>(l.words&&l.words.length)?l.words.filter(w=>w.confidence>=55).map(w=>w.text).join(' '):l.text.trim();
+    /* 2) 확실한 문장 줄을 찾고, 거기서 멀리 떨어진 줄(그림 영역)은 버려요 */
+    const all=P.flatMap(p=>p.lines||[]);
+    const strong=all.filter(l=>l.confidence>=75&&lineOK(lineText(l),l.confidence)&&lineScore(lineText(l)).good>=3);
+    const hs=strong.map(l=>l.bbox?l.bbox.y1-l.bbox.y0:0).filter(Boolean).sort((a,b)=>a-b);
+    const lh=hs.length?hs[hs.length>>1]:0;
+    const near=l=>{if(!lh||!l.bbox||!strong.length||strong.includes(l))return true;return strong.some(s=>Math.max(s.bbox.y0-l.bbox.y1,l.bbox.y0-s.bbox.y1)<=lh*2.2)};
     P.forEach(p=>{
-      const kept=(p.lines||[]).map(l=>keepLine(l.text.trim(),l.confidence)).filter(Boolean);
+      const kept=(p.lines||[]).filter(near).map(l=>keepLine(lineText(l),l.confidence)).filter(Boolean);
       if(!kept.length)return;
       const prev=cp.length?cp[cp.length-1]:'';
       if(prev&&/[.!?]["”’']?$/.test(prev))flush();
