@@ -69,7 +69,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,label:focus-with
             <input class="vh" type="file" id="pick" accept="image/*" multiple>
           </div>
           <div class="thumbs" id="thumbs"></div>
-          <p class="tipline">한 번에 1~8쪽까지 올릴 수 있어요. 글자가 잘 보이게, 그림자 없이 똑바로 찍어 주세요. 여러 쪽은 순서대로 올려 주세요.</p>
+          <p class="tipline">한 번에 1~8쪽까지 올릴 수 있어요. 글자가 잘 보이게, 그림자 없이 똑바로 찍어 주세요. 그림이 큰 쪽은 글자 부분만 가까이 찍으면 더 잘 읽어요. 여러 쪽은 순서대로 올려 주세요.</p>
           <div class="row"><button class="btn pri" id="go" disabled>이 페이지들 읽어줘!</button><button class="btn" id="getB">엄마·아빠가 보낸 책 받기</button></div>
         </div>
         <div class="busy" id="busy" hidden><span class="dots3"><i></i><i></i><i></i></span><span id="busyT">사진 속 글자를 읽고 있어요</span></div>
@@ -506,15 +506,51 @@ async function prep(file){
 }
 let tessP=null;
 function loadTess(){return tessP||(tessP=new Promise((ok,no)=>{if(window.Tesseract)return ok();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=()=>ok();s.onerror=()=>{tessP=null;no(new Error('load'))};document.head.appendChild(s)}))}
-function cleanOCR(t){
+/* 그림을 글자로 잘못 읽은 줄 걸러내기: 인식 확신도 + 진짜 영어 단어 비율 */
+function isWord(t){
+  const w=t.replace(/^[^A-Za-z]+/,'').replace(/[^A-Za-z]+$/,'');
+  if(!w)return null;
+  if(!/^[A-Za-z]+(?:['’][A-Za-z]+)?$/.test(w))return false;
+  if(/[a-z][A-Z]/.test(w))return false;
+  if(lookup(w))return true;
+  if(w.length===1)return /^[aAI]$/.test(w);
+  if(w.length===2)return false;
+  return /[aeiouy]/i.test(w)&&!/[bcdfghjklmnpqrstvwxz]{4}/i.test(w)&&/^[A-Z]?[a-z]+(?:['’][a-z]+)?$/.test(w);
+}
+function lineScore(l){let good=0,bad=0;l.split(/\s+/).forEach(t=>{const r=isWord(t);if(r===true)good++;else if(r===false)bad++});return {good,bad}}
+function lineOK(text,conf){
+  if(conf<40)return false;
+  const {good,bad}=lineScore(text);
+  return bad===0?good>=1:(good>=2&&good/(good+bad)>=0.7);
+}
+/* 그림 조각과 문장이 한 줄에 섞이면, 뒤쪽의 깨끗한 문장 부분만 살려요 */
+function salvage(text){
+  const t=text.split(/\s+/).filter(Boolean);
+  for(let i=1;i<t.length;i++){const rest=t.slice(i);const r=rest.map(isWord);if(r[0]===true&&!r.includes(false)&&r.filter(x=>x===true).length>=3)return rest.join(' ')}
+  return '';
+}
+function keepLine(text,conf){if(lineOK(text,conf))return trimJunk(text);return conf>=40?salvage(text):''}
+function trimJunk(l){const t=l.split(/\s+/).filter(Boolean);while(t.length&&isWord(t[0])!==true)t.shift();while(t.length&&isWord(t[t.length-1])!==true)t.pop();return t.join(' ')}
+function cleanOCR(data){
   const paras=[];let cp=[];
-  for(const raw of t.replace(/\r/g,'').split('\n')){
-    const l=raw.trim();
-    if(!l){if(cp.length){paras.push(cp.join(' '));cp=[]}continue}
-    if(!/[A-Za-z]{2,}/.test(l)||/^[\W\d_]*\d+[\W\d_]*$/.test(l))continue;
-    cp.push(l);
+  const flush=()=>{if(cp.length){paras.push(cp.join(' '));cp=[]}};
+  const P=data&&data.paragraphs;
+  if(P&&P.length){
+    P.forEach(p=>{
+      const kept=(p.lines||[]).map(l=>keepLine(l.text.trim(),l.confidence)).filter(Boolean);
+      if(!kept.length)return;
+      const prev=cp.length?cp[cp.length-1]:'';
+      if(prev&&/[.!?]["”’']?$/.test(prev))flush();
+      cp.push(...kept);
+    });
+  }else{
+    for(const raw of String(data&&data.text||data||'').replace(/\r/g,'').split('\n')){
+      const l=raw.trim();
+      if(!l){flush();continue}
+      const k=keepLine(l,100);if(k)cp.push(k);
+    }
   }
-  if(cp.length)paras.push(cp.join(' '));
+  flush();
   return paras.map(p=>p.replace(/(\w)[-‐]\s+([a-z])/g,'$1$2').replace(/\s*\|\s*/g,' I ').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/\s{2,}/g,' ').trim()).filter(p=>/[A-Za-z]{2,}/.test(p));
 }
 const splitSen=p=>(p.replace(/\s+/g,' ').trim().match(/[^.!?]+(?:[.!?]+["”’')]*|$)/g)||[]).map(s=>s.trim()).filter(Boolean);
@@ -529,7 +565,7 @@ $('#go').addEventListener('click',async()=>{
     let page=0;
     worker=await Tesseract.createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')T.textContent=`${page}쪽 글자를 읽고 있어요… ${Math.round(m.progress*100)}%`}});
     const texts=[];
-    for(const p of picks){page++;T.textContent=`${page}쪽 글자를 읽고 있어요…`;const c=await prep(p.file);const r=await worker.recognize(c);texts.push(r.data.text||'')}
+    for(const p of picks){page++;T.textContent=`${page}쪽 글자를 읽고 있어요…`;const c=await prep(p.file);const r=await worker.recognize(c);texts.push(r.data)}
     const paras=texts.flatMap(cleanOCR);
     if(!paras.join(' ').match(/[A-Za-z]{2,}/g)||paras.join(' ').length<15)throw {message:'사진에서 영어 문장을 찾지 못했어요. 더 밝고 똑바로 찍어 볼까요?'};
     const pages=picks.length;picks.forEach(p=>URL.revokeObjectURL(p.url));picks=[];renderPicks();
