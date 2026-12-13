@@ -500,9 +500,18 @@ async function prep(file){
   const url=URL.createObjectURL(file);
   try{const img=await new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=no;im.src=url});
     const k=Math.min(1,2200/Math.max(img.naturalWidth,img.naturalHeight));const c=document.createElement('canvas');
-    c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);const g=c.getContext('2d');
-    g.filter='grayscale(1) contrast(1.35)';g.drawImage(img,0,0,c.width,c.height);return c;
+    c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);const g=c.getContext('2d',{willReadFrequently:true});
+    g.drawImage(img,0,0,c.width,c.height);enhance(g,c.width,c.height);return c;
   }finally{URL.revokeObjectURL(url)}
+}
+/* 흑백 + 대비 높이기. canvas filter는 사파리(아이폰)에서 안 되니 픽셀을 직접 바꿔요 */
+function enhance(g,w,h){
+  const im=g.getImageData(0,0,w,h),d=im.data,n=w*h,hist=new Uint32Array(256),gray=new Uint8ClampedArray(n);
+  for(let i=0,j=0;j<n;i+=4,j++){const v=(d[i]*77+d[i+1]*150+d[i+2]*29)>>8;gray[j]=v;hist[v]++}
+  let lo=0,hi=255,acc=0;for(;lo<255;lo++){acc+=hist[lo];if(acc>n*.01)break}acc=0;for(;hi>0;hi--){acc+=hist[hi];if(acc>n*.05)break}
+  const span=Math.max(1,hi-lo);
+  for(let i=0,j=0;j<n;i+=4,j++){const v=Math.max(0,Math.min(255,(gray[j]-lo)*255/span));d[i]=d[i+1]=d[i+2]=v}
+  g.putImageData(im,0,0);
 }
 let tessP=null;
 function loadTess(){return tessP||(tessP=new Promise((ok,no)=>{if(window.Tesseract)return ok();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=()=>ok();s.onerror=()=>{tessP=null;no(new Error('load'))};document.head.appendChild(s)}))}
