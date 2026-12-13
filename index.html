@@ -228,6 +228,7 @@ mark.v{background:none;color:inherit;border-bottom:4px solid var(--sun);font-wei
 </style>
 <section class="wrap panel" id="p-words" hidden>
   <div class="wsum"><b id="wCount"></b><div class="bar"><i id="wBar"></i></div>
+    <button class="btn sun" id="moreW">어려운 단어 더 찾기</button>
     <label class="row" style="gap:6px;font-weight:700"><input type="checkbox" id="hideDone" style="width:22px;height:22px;accent-color:var(--coral)"> 외운 단어 숨기기</label></div>
   <p class="nomic" id="nomic" hidden>이 브라우저에서는 마이크 발음 체크를 쓸 수 없어요. 크롬(Chrome)으로 열면 단어마다 '말해보기'를 할 수 있어요.</p>
   <div class="wgrid" id="wgrid"></div>
@@ -473,23 +474,26 @@ async function onlineLookup(form){
 }
 const naverLink=w=>`<a class="btn" href="https://en.dict.naver.com/#/search?query=${encodeURIComponent(w)}" target="_blank" rel="noopener">네이버 사전</a>`;
 const wordEntry=(e,form,example)=>({word:e.w,forms:[form],pos:e.pos,ko:e.ko,ipa:e.ipa,tip:'',example:example||''});
-/* 앱 사전에 없는 단어 중 길고 어려워 보이는 것을 온라인에서 찾아 넣어요 (이름처럼 대문자로 시작하는 단어는 빼요) */
-async function addOnlineVocab(paras,vocab){
-  if(vocab.length>=12||navigator.onLine===false)return;
-  const seen=new Set(vocab.flatMap(v=>[v.word,...v.forms]));const cand=new Map();
-  paras.forEach(p=>p.forEach(s=>(s.match(/[A-Za-z][A-Za-z'’]*/g)||[]).forEach(t=>{
-    if(/^[A-Z]/.test(t)||t.length<4||t.includes("'")||t.includes('’'))return;const k=t.toLowerCase();
-    if(seen.has(k)||cand.has(k)||lookup(k))return;cand.set(k,s)})));
-  const pick=[...cand.keys()].sort((a,b)=>b.length-a.length).slice(0,Math.min(8,12-vocab.length));
-  const found=await Promise.all(pick.map(k=>onlineLookup(k).catch(()=>null)));
-  found.forEach((o,i)=>{if(o&&!vocab.some(v=>v.word===o.w))vocab.push(wordEntry(o,pick[i],cand.get(pick[i])))});
-}
-function autoVocab(paras,keep){
-  const cand=new Map();let n=0;
-  paras.forEach(p=>p.forEach(s=>{(s.match(/[A-Za-z][A-Za-z'’]*/g)||[]).forEach(t=>{n++;const e=lookup(t);if(!e||e.lv===0)return;
-    let c=cand.get(e.w);if(!c){c={e,forms:new Set(),first:n,example:s,count:0};cand.set(e.w,c)}c.forms.add(t.toLowerCase().replace(/’/g,"'"));c.count++})}));
-  const pick=[...cand.values()].sort((a,b)=>(b.e.lv-a.e.lv)||(b.e.w.length-a.e.w.length)||(a.first-b.first)).slice(0,10).sort((a,b)=>a.first-b.first);
-  const out=pick.map(c=>({...wordEntry(c.e,'',c.example),forms:[...c.forms]}));
+/* ---------- 단어장에 넣을 단어 고르기 ----------
+   어려운 단어부터: 온라인 사전에서 찾은 단어(앱 사전에 없는 어려운 단어) > 조금 어려운 단어(2단계) > 긴 단어 > 짧은 단어.
+   초등 4학년이 대부분 아는 흔한 단어(COMMON)는 다른 단어가 모자랄 때만 넣어요. */
+const COMMON=new Set(`after again always animal another answer any around ask away back bag ball bed before begin best better bird book box boy bread brother bus buy call car cat chair child children city class clean close cold color come cook cry cup dad day desk dinner doctor dog door draw dream drink eat egg end every face fall family far farm fast father feel find fine first fish floor flower fly food foot friend fun game garden get girl give glad go good great green grow hair hand happy hat have head hear help here high hold home hope horse hot hour house hungry ice idea jump keep key kid kind king know last late laugh learn leg let letter like line lion listen little live long look love lunch make man many map milk minute money moon morning mother mountain mouth move music name near need never new next nice night nose now old open orange paper park party pen pencil people pick picture pig place plant play please pretty put question rain read ready red rest ride right river road room run sad say school sea see sell send ship shoe shop short show sing sister sit sky sleep slow small smile snow song soon sorry sound stand star start stay stop story street strong student study summer sun sweet swim table take talk tall teacher tell than thank thing think through time today together tomorrow tooth town toy train tree try turn under understand very visit wait wake walk want warm wash watch water way wear weather week well wet what when where white why win wind window winter wish with woman word work world write year yellow yes young zoo`.split(/\s+/));
+function vocabScore(e){if(e.online)return 5;if(e.lv>=2)return 4;if(COMMON.has(e.w))return 0;return e.w.length>=6?3:e.w.length>=5?2:1}
+/* more=true: 이미 있는 단어 말고 어려운 단어만 더 찾아요 (최대 6개) */
+async function buildVocab(paras,keep,existing,more){
+  const have=new Set((existing||[]).map(v=>v.word));
+  const cand=new Map(),unknown=new Map();let n=0;
+  paras.forEach(p=>p.forEach(s=>(s.match(/[A-Za-z][A-Za-z'’]*/g)||[]).forEach(t=>{n++;const k=t.toLowerCase().replace(/’/g,"'");const e=lookup(t);
+    if(e){if(e.lv===0||have.has(e.w))return;let c=cand.get(e.w);if(!c){c={e,forms:new Set(),first:n,example:s};cand.set(e.w,c)}c.forms.add(k);return}
+    if(/^[A-Z]/.test(t)||t.length<4||/['’]/.test(t)||unknown.has(k))return;unknown.set(k,{first:n,example:s})})));
+  if(navigator.onLine!==false&&unknown.size){
+    const ks=[...unknown.keys()].sort((a,b)=>b.length-a.length).slice(0,10);
+    let found=[];try{found=await tmo(Promise.all(ks.map(k=>onlineLookup(k).catch(()=>null))),15000)}catch(err){}
+    found.forEach((o,i)=>{if(!o||have.has(o.w))return;const u=unknown.get(ks[i]);let c=cand.get(o.w);if(!c){c={e:o,forms:new Set(),first:u.first,example:u.example};cand.set(o.w,c)}c.forms.add(ks[i])});
+  }
+  const all=[...cand.values()].map(c=>({...c,sc:vocabScore(c.e)})).sort((a,b)=>(b.sc-a.sc)||(b.e.w.length-a.e.w.length)||(a.first-b.first));
+  const pick=more?all.filter(c=>c.sc>=2).slice(0,6):all.filter((c,i)=>i<12&&(c.sc>0||i<8));
+  const out=pick.sort((a,b)=>a.first-b.first).map(c=>({...wordEntry(c.e,'',c.example),forms:[...c.forms]}));
   (keep||[]).forEach(v=>{if(!out.some(o=>o.word===v.word))out.push(v)});
   return out;
 }
@@ -728,7 +732,7 @@ $('#text').addEventListener('click',storyClick('s'));$('#rtext').addEventListene
 function lookupFound(e,form){
   $('#sheetIn').innerHTML=`<div class="wtop"><h3 class="ww" lang="en" style="font-size:34px">${esc(e.w)}</h3></div>
 <div class="pron"><span class="ipa" lang="en">${esc(e.ipa)}</span></div><p class="ko">${e.pos?`<span class="pos">${esc(e.pos)}</span>`:''}${esc(e.ko)}</p>${e.online?'<p class="mut" style="margin:0;font-size:13px">온라인 사전(위키낱말사전)에서 찾은 뜻이에요.</p>':''}
-<div class="acts"><button class="btn sun" data-l="say">${I.spk}듣기</button><button class="btn" data-l="slow">천천히</button><button class="btn pri" data-l="add">${I.heart}단어장에 넣기</button>${e.online?naverLink(form):''}<button class="btn" data-l="close">닫기</button></div>`;
+<div class="acts"><button class="btn sun" data-l="say">${I.spk}듣기</button><button class="btn" data-l="slow">천천히</button><button class="btn pri" data-l="add">${I.heart}단어장에 넣기</button>${naverLink(e.w)}<button class="btn" data-l="close">닫기</button></div>`;
 }
 function lookupMissing(form,msg){
   $('#sheetIn').innerHTML=`<div class="wtop"><h3 class="ww" lang="en" style="font-size:34px">${esc(form)}</h3></div>
@@ -779,11 +783,19 @@ function renderWords(){
 <p class="ko">${v.pos?`<span class="pos">${esc(v.pos)}</span>`:''}${esc(v.ko)}</p>
 ${v.tip?`<p class="wtip">${esc(v.tip)}</p>`:''}
 ${v.example?`<p class="ex" lang="en">${exHTML(v)}</p>`:''}
-<div class="acts"><button class="btn sun" data-act="say">${I.spk}듣기</button><button class="btn" data-act="slow">천천히</button>${v.example?'<button class="btn" data-act="ex">예문 듣기</button>':''}${SR?`<button class="btn pri mbtn" data-act="mic">${I.mic}<span>말해보기</span></button>`:''}${v.mine?'<button class="btn" data-act="rm">빼기</button>':''}</div>
+<div class="acts"><button class="btn sun" data-act="say">${I.spk}듣기</button><button class="btn" data-act="slow">천천히</button>${v.example?'<button class="btn" data-act="ex">예문 듣기</button>':''}${SR?`<button class="btn pri mbtn" data-act="mic">${I.mic}<span>말해보기</span></button>`:''}${naverLink(v.word)}${v.mine?'<button class="btn" data-act="rm">빼기</button>':''}</div>
 <div class="wres" id="wr${k}"></div>
 </article>`}).join('')||'<p class="mut">모든 단어를 외웠어요! 정말 멋져요.</p>';
 }
 $('#hideDone').addEventListener('change',()=>{stopMic();renderWords()});
+$('#moreW').addEventListener('click',async e=>{
+  const b=e.currentTarget;stopMic();b.disabled=true;b.textContent='찾고 있어요…';
+  try{
+    const add=await buildVocab(cur.paras,[],cur.vocab,true);add.forEach(v=>v.mine=true);
+    if(add.length){cur.vocab.push(...add);saveCur();build();renderWords();renderRead();$('#bMeta').textContent=`문장 ${flat.length}개 · 단어 ${cur.vocab.length}개`;toast(`어려운 단어 ${add.length}개를 더 넣었어요!`)}
+    else toast(navigator.onLine===false?'인터넷에 연결되면 더 찾을 수 있어요.':'더 넣을 어려운 단어를 찾지 못했어요.');
+  }finally{b.disabled=false;b.textContent='어려운 단어 더 찾기'}
+});
 function wordAct(act,k){
   const v=cur.vocab[k];if(!v)return;
   if(act==='say')say(v.word);
@@ -802,7 +814,7 @@ function openWord(k){
   $('#sheetIn').innerHTML=`<div class="wtop"><h3 class="ww" lang="en" style="font-family:Andika,sans-serif;font-size:34px">${esc(v.word)}</h3><button class="st" data-act="star" aria-pressed="${on}" aria-label="외웠어요">${I.heart}</button></div>
 <div class="pron">${pronHTML(v)}</div>
 <p class="ko">${v.pos?`<span class="pos">${esc(v.pos)}</span>`:''}${esc(v.ko)}</p>${v.tip?`<p class="wtip">${esc(v.tip)}</p>`:''}
-<div class="acts"><button class="btn sun" data-act="say">${I.spk}듣기</button><button class="btn" data-act="slow">천천히</button><button class="btn" data-act="prac">단어장에서 보기</button><button class="btn" data-act="close">닫기</button></div>`;
+<div class="acts"><button class="btn sun" data-act="say">${I.spk}듣기</button><button class="btn" data-act="slow">천천히</button><button class="btn" data-act="prac">단어장에서 보기</button>${naverLink(v.word)}<button class="btn" data-act="close">닫기</button></div>`;
   $('#sheetIn').dataset.k=k;$('#sheet').hidden=false;say(v.word);
 }
 const closeSheet=()=>$('#sheet').hidden=true;
@@ -983,9 +995,8 @@ $('#modal').addEventListener('click',async e=>{
   if(m==='new'){
     const paras=textToParas();if(!paras.length){toast('글자가 비어 있어요.');return}
     const title=$('#eTitle').value.trim()||(paras[0][0].split(/\s+/).slice(0,5).join(' ').replace(/[^\w\s'’-]/g,''))||'My Book';
-    const vocab=autoVocab(paras);
-    b.disabled=true;b.textContent='단어 뜻을 찾고 있어요…';
-    try{await tmo(addOnlineVocab(paras,vocab),15000)}catch(err){}
+    b.disabled=true;b.textContent='단어를 고르고 있어요…';
+    const vocab=await buildVocab(paras);
     const bk=norm({id:'b'+Date.now().toString(36),src:'ocr',title,paras,vocab,ox:[],createdAt:Date.now()});
     closeModal();saveBook(bk);openBook(bk);
     toast(bk.vocab.length?`단어 ${bk.vocab.length}개를 골랐어요!`:'단어장이 비어 있어요. "모르는 단어 찾기"로 넣어 보세요.');
@@ -994,7 +1005,7 @@ $('#modal').addEventListener('click',async e=>{
     const paras=textToParas();
     if(!paras.length){toast('글자가 비어 있어요.');return}
     cur.title=$('#eTitle').value.trim()||cur.title;cur.paras=paras;
-    if(cur.src==='ocr')cur.vocab=autoVocab(paras,cur.vocab.filter(v=>v.mine));
+    if(cur.src==='ocr'){b.disabled=true;b.textContent='단어를 고르고 있어요…';cur.vocab=await buildVocab(paras,cur.vocab.filter(v=>v.mine))}
     closeModal();clearTimeout(saveT);saveBook(cur);openBook(cur);toast('고쳤어요!');
   }
   if(m==='gift'){
