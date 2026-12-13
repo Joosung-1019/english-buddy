@@ -527,8 +527,9 @@ function isWord(t){
   return /[aeiouy]/i.test(w)&&!/[bcdfghjklmnpqrstvwxz]{4}/i.test(w)&&/^[A-Z]?[a-z]+(?:['’][a-z]+)?$/.test(w);
 }
 function lineScore(l){let good=0,bad=0;l.split(/\s+/).forEach(t=>{const r=isWord(t);if(r===true)good++;else if(r===false)bad++});return {good,bad}}
+let OCRLV=0; /* 0: 엄격하게, 1: 느슨하게 (엄격하게 걸렀더니 아무것도 안 남을 때) */
 function lineOK(text,conf){
-  if(conf<40)return false;
+  if(OCRLV===0&&conf<40)return false;
   const {good,bad}=lineScore(text);
   return bad===0?good>=1:(good>=2&&good/(good+bad)>=0.7);
 }
@@ -538,21 +539,27 @@ function salvage(text){
   for(let i=1;i<t.length;i++){const rest=t.slice(i);const r=rest.map(isWord);if(r[0]===true&&!r.includes(false)&&r.filter(x=>x===true).length>=3)return rest.join(' ')}
   return '';
 }
-function keepLine(text,conf){if(lineOK(text,conf))return trimJunk(text);return conf>=40?salvage(text):''}
+function keepLine(text,conf){if(lineOK(text,conf))return trimJunk(text);return (OCRLV>0||conf>=40)?salvage(text):''}
 function trimJunk(l){const t=l.split(/\s+/).filter(Boolean);while(t.length&&isWord(t[0])!==true)t.shift();while(t.length&&isWord(t[t.length-1])!==true)t.pop();return t.join(' ')}
 function cleanOCR(data){
+  for(const lv of [0,1]){OCRLV=lv;const r=cleanOCRat(data);if(r.join(' ').length>=15){OCRLV=0;return r}}
+  OCRLV=0;
+  /* 그래도 없으면 읽은 글자를 그대로 보여주고, 확인 화면에서 고치게 해요 */
+  return String(data&&data.text||'').replace(/\r/g,'').split(/\n\s*\n/).map(p=>p.split('\n').map(l=>l.trim()).filter(l=>/[A-Za-z]{2,}/.test(l)).join(' ')).filter(Boolean);
+}
+function cleanOCRat(data){
   const paras=[];let cp=[];
   const flush=()=>{if(cp.length){paras.push(cp.join(' '));cp=[]}};
   const P=data&&data.paragraphs;
   if(P&&P.length){
     /* 1) 단어마다 확신 점수가 낮은 조각(그림)은 빼요 */
-    const lineText=l=>(l.words&&l.words.length)?l.words.filter(w=>w.confidence>=55).map(w=>w.text).join(' '):l.text.trim();
+    const lineText=l=>(l.words&&l.words.length)?l.words.filter(w=>w.confidence>=(OCRLV?20:55)).map(w=>w.text).join(' '):l.text.trim();
     /* 2) 확실한 문장 줄을 찾고, 거기서 멀리 떨어진 줄(그림 영역)은 버려요 */
     const all=P.flatMap(p=>p.lines||[]);
     const strong=all.filter(l=>l.confidence>=75&&lineOK(lineText(l),l.confidence)&&lineScore(lineText(l)).good>=3);
     const hs=strong.map(l=>l.bbox?l.bbox.y1-l.bbox.y0:0).filter(Boolean).sort((a,b)=>a-b);
     const lh=hs.length?hs[hs.length>>1]:0;
-    const near=l=>{if(!lh||!l.bbox||!strong.length||strong.includes(l))return true;return strong.some(s=>Math.max(s.bbox.y0-l.bbox.y1,l.bbox.y0-s.bbox.y1)<=lh*2.2)};
+    const near=l=>{if(OCRLV||!lh||!l.bbox||!strong.length||strong.includes(l))return true;return strong.some(s=>Math.max(s.bbox.y0-l.bbox.y1,l.bbox.y0-s.bbox.y1)<=lh*2.2)};
     P.forEach(p=>{
       const kept=(p.lines||[]).filter(near).map(l=>keepLine(lineText(l),l.confidence)).filter(Boolean);
       if(!kept.length)return;
@@ -581,14 +588,14 @@ $('#go').addEventListener('click',async()=>{
     await loadTess();
     let page=0;
     worker=await Tesseract.createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')T.textContent=`${page}쪽 글자를 읽고 있어요… ${Math.round(m.progress*100)}%`}});
-    const texts=[];
-    for(const p of picks){page++;T.textContent=`${page}쪽 글자를 읽고 있어요…`;const c=await prep(p.file);const r=await worker.recognize(c);texts.push(r.data)}
+    const texts=[],diag=[];
+    for(const p of picks){page++;T.textContent=`${page}쪽 글자를 읽고 있어요…`;const c=await prep(p.file);const r=await worker.recognize(c);texts.push(r.data);diag.push(`${c.width}x${c.height}/${(r.data.text||'').replace(/\s/g,'').length}/${Math.round(r.data.confidence||0)}`)}
     const paras=texts.flatMap(cleanOCR);
-    if(!paras.join(' ').match(/[A-Za-z]{2,}/g)||paras.join(' ').length<15)throw {message:'사진에서 영어 문장을 찾지 못했어요. 더 밝고 똑바로 찍어 볼까요?'};
+    if(!paras.join(' ').match(/[A-Za-z]{2,}/g)||paras.join(' ').length<15)throw {message:'사진에서 영어 문장을 찾지 못했어요. 더 밝고 똑바로 찍어 볼까요? ('+diag.join(', ')+')'};
     const pages=picks.length;picks.forEach(p=>URL.revokeObjectURL(p.url));picks=[];renderPicks();
     checkModal(paras,pages);
   }catch(e){
-    upErr(e&&e.message&&e.message!=='load'&&e.message.length<120&&/[가-힣]/.test(e.message)?e.message:e&&e.message==='load'?'인터넷에 연결되어 있어야 글자 읽기 도구를 받을 수 있어요.':'글자를 읽지 못했어요. 사진을 더 선명하게 찍어서 다시 해볼까요?');
+    upErr(e&&e.message&&e.message!=='load'&&e.message.length<240&&/[가-힣]/.test(e.message)?e.message:e&&e.message==='load'?'인터넷에 연결되어 있어야 글자 읽기 도구를 받을 수 있어요.':'글자를 읽지 못했어요. 사진을 더 선명하게 찍어서 다시 해볼까요?');
   }finally{if(worker)worker.terminate().catch(()=>{});$('#busy').hidden=true;$('#pickArea').hidden=false}
 });
 function checkModal(paras,pages){
